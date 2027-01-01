@@ -44,6 +44,12 @@ import {
   trimText,
 } from './src/utils/formSecurity.ts';
 import {TURNSTILE_FAILED_MESSAGE, verifyTurnstileToken} from './server/turnstile.ts';
+import {toNodeHandler} from 'better-auth/node';
+import {count, sql} from 'drizzle-orm';
+import {auth} from './server/auth.ts';
+import {db} from './server/auth-db.ts';
+import {user as authUserTable} from './server/auth-schema.ts';
+import {requireRole} from './server/auth-guard.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -181,6 +187,10 @@ app.use((_req, res, next) => {
   next();
 });
 
+// Better Auth consumes the raw request body, so its handler must be mounted
+// before express.json().
+app.all('/api/auth/*', toNodeHandler(auth));
+
 app.use(express.json({limit: '4mb'}));
 
 const serverRateLimitStore = new Map<string, number[]>();
@@ -271,6 +281,26 @@ app.post('/api/security/verify-turnstile', async (req, res) => {
   }
 
   res.json({ok: true, skipped: result.skipped});
+});
+
+// Admin-only account overview for the role-protected user management area.
+// Authorization is enforced on the server from the verified session, not the UI.
+app.get('/api/admin/overview', requireRole('admin'), async (_req, res) => {
+  try {
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const [stats] = await db
+      .select({
+        totalUsers: count().mapWith(Number),
+        adminUsers: sql<number>`count(*) filter (where 'admin' = any(string_to_array(coalesce(${authUserTable.role}, 'user'), ',')))`.mapWith(Number),
+        bannedUsers: sql<number>`count(*) filter (where coalesce(${authUserTable.banned}, false) = true)`.mapWith(Number),
+        newThisWeek: sql<number>`count(*) filter (where ${authUserTable.createdAt} >= ${weekAgo})`.mapWith(Number),
+      })
+      .from(authUserTable);
+    res.json({ok: true, stats});
+  } catch (err) {
+    console.error('[admin-overview] Failed to load account stats:', err);
+    res.status(500).json({ok: false, error: 'Unable to load account overview right now.'});
+  }
 });
 
 // Health endpoint — reports built-in SQLite status, web lookup status, and boolean secret flags ONLY
