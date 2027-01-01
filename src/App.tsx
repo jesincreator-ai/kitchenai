@@ -18,6 +18,7 @@ import {
   Settings,
   ShoppingBag,
   Sparkles,
+  UserRound,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -38,6 +39,9 @@ import {
 import {STARTER_RECIPES} from './data/starterRecipes';
 import {VERIFIED_SWEETS} from './data/verifiedSweets';
 import {isAdminRoutePath} from './config/adminConfig';
+import {getAuthRoute, isAuthRoutePath, type AuthRoute} from './config/authRoutes';
+import {useAuth} from './context/AuthContext';
+import {navigateToPath} from './utils/authNavigation';
 
 const LazyNotFoundPage = lazy(async () => {
   const {NotFoundPage} = await import('./components/NotFoundPage');
@@ -66,6 +70,10 @@ const LazyAdminPortal = lazy(async () => {
 const LazyStoreView = lazy(async () => {
   const {StoreView} = await import('./features/StoreView');
   return {default: StoreView};
+});
+const LazyAccountPortal = lazy(async () => {
+  const {AccountPortal} = await import('./features/account/AccountPortal');
+  return {default: AccountPortal};
 });
 const LazyKitchenAIView = lazy(async () => {
   const {KitchenAIView} = await import('./features/KitchenAIView');
@@ -188,6 +196,7 @@ const KNOWN_PUBLIC_PATHS = new Set([
 
 function isUnknownAppRoute(pathname: string, hash: string): boolean {
   if (isAdminRoutePath(pathname, hash)) return false;
+  if (isAuthRoutePath(pathname, hash)) return false;
   const clean = String(pathname || '/').replace(/\/+$/, '').toLowerCase();
   if (!clean) return false;
   return !KNOWN_PUBLIC_PATHS.has(clean);
@@ -291,8 +300,15 @@ function loadJSON<T>(key: string, fallback: T): T {
   return safeStorage.get<T>(key, fallback);
 }
 
+function getAccountInitials(source: string): string {
+  const parts = source.trim().split(/[\s@._-]+/).filter(Boolean);
+  if (parts.length === 0) return 'K';
+  return `${parts[0]?.[0] ?? ''}${parts[1]?.[0] ?? ''}`.toUpperCase() || 'K';
+}
+
 export default function App() {
   const isOnline = useOnlineStatus();
+  const {user: accountUser, isSignedIn: accountSignedIn} = useAuth();
   const [dbFallbackActive, setDbFallbackActive] = useState(false);
 
   useEffect(() => {
@@ -306,6 +322,11 @@ export default function App() {
     typeof window !== 'undefined'
       ? isAdminRoutePath(window.location.pathname, window.location.hash)
       : false
+  );
+  const [authRoute, setAuthRoute] = useState<AuthRoute | null>(() =>
+    typeof window !== 'undefined'
+      ? getAuthRoute(window.location.pathname, window.location.hash)
+      : null
   );
   const [notFoundPath, setNotFoundPath] = useState<string | null>(() =>
     typeof window !== 'undefined' && isUnknownAppRoute(window.location.pathname, window.location.hash)
@@ -322,7 +343,9 @@ export default function App() {
       const h = window.location.hash;
       const admin = isAdminRoutePath(p, h);
       setShowAdminRoute(admin);
-      if (!admin && isUnknownAppRoute(p, h)) {
+      const nextAuthRoute = admin ? null : getAuthRoute(p, h);
+      setAuthRoute(nextAuthRoute);
+      if (!admin && !nextAuthRoute && isUnknownAppRoute(p, h)) {
         setNotFoundPath(p);
       } else {
         setNotFoundPath(null);
@@ -366,7 +389,12 @@ export default function App() {
     }
     setNotFoundPath(null);
     setShowAdminRoute(false);
+    setAuthRoute(null);
     setActiveTab(tab);
+  };
+
+  const openAccountRoute = () => {
+    navigateToPath(accountSignedIn ? '/account' : '/sign-in');
   };
 
   const openAdminRoute = () => {
@@ -1068,6 +1096,24 @@ export default function App() {
     );
   }
 
+  if (authRoute) {
+    return (
+      <MotionConfig reducedMotion={prefs.reduceAnimations ? 'always' : 'user'}>
+        <ErrorBoundary sectionName="KitchenAI Account" onReset={() => navigateHome('discover')}>
+          <Suspense
+            fallback={
+              <div className="flex min-h-screen items-center justify-center bg-[#FFF8EE] px-4">
+                <p className="text-sm font-semibold text-[#5C6573]">Loading your account...</p>
+              </div>
+            }
+          >
+            <LazyAccountPortal route={authRoute} />
+          </Suspense>
+        </ErrorBoundary>
+      </MotionConfig>
+    );
+  }
+
   if (notFoundPath) {
     return (
       <MotionConfig reducedMotion={prefs.reduceAnimations ? 'always' : 'user'}>
@@ -1176,6 +1222,26 @@ export default function App() {
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#EFE6D5] bg-white text-[#1B7A43] transition hover:bg-[#1B7A43]/10 active:scale-95"
               >
                 <Globe className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={openAccountRoute}
+                aria-label={
+                  accountSignedIn && accountUser
+                    ? `My account: ${accountUser.name || accountUser.email}`
+                    : 'Sign in or create an account'
+                }
+                title={accountSignedIn ? 'My account' : 'Sign in'}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#EFE6D5] bg-white text-[#1B7A43] transition hover:bg-[#1B7A43]/10 active:scale-95"
+              >
+                {accountSignedIn && accountUser ? (
+                  <span className="text-[11px] font-bold" aria-hidden="true">
+                    {getAccountInitials(accountUser.name || accountUser.email)}
+                  </span>
+                ) : (
+                  <UserRound className="h-4 w-4" aria-hidden="true" />
+                )}
               </button>
             </div>
           </div>
